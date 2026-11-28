@@ -216,13 +216,20 @@ $('pickBtn').onclick = async () => {
     $('cstatus').textContent = 'הדפדפן הזה לא תומך בבחירת אנשי קשר. פתח ב-Chrome באנדרואיד';
     return;
   }
+  // במכשירי סמסונג הבורר עלול להחזיר תשובה ריקה כשמבקשים כתובת. אם זה קורה, הניסיון הבא מבקש רק שם וטלפון
   const props = ['name', 'tel'];
-  try { const av = await navigator.contacts.getProperties(); if (av.includes('address')) props.push('address'); } catch (e) {}
+  if (!window.__noAddr) {
+    try { const av = await navigator.contacts.getProperties(); if (av.includes('address')) props.push('address'); } catch (e) {}
+  }
   $('cstatus').textContent = 'פותח את אנשי הקשר...';
   let sel;
-  try { sel = await navigator.contacts.select(props, { multiple: false }); }
+  try { sel = await navigator.contacts.select(props, { multiple: true }); }
   catch (e) { $('cstatus').textContent = 'הבחירה לא הושלמה: ' + e.message; return; }
-  if (!sel || !sel.length) { $('cstatus').textContent = 'לא נבחר איש קשר'; return; }
+  if (!sel || !sel.length) {
+    if (props.includes('address')) { window.__noAddr = true; $('cstatus').textContent = 'לא התקבל איש קשר. לחץ שוב "בחר איש קשר" (הפעם בלי כתובת)'; }
+    else $('cstatus').textContent = 'לא נבחר איש קשר';
+    return;
+  }
   try {
     const c = sel[0];
     const tels = (c.tel || []).filter(Boolean);

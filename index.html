@@ -218,17 +218,28 @@ $('pickBtn').onclick = async () => {
   }
   const props = ['name', 'tel'];
   try { const av = await navigator.contacts.getProperties(); if (av.includes('address')) props.push('address'); } catch (e) {}
+  $('cstatus').textContent = 'פותח את אנשי הקשר...';
   let sel;
-  try { sel = await navigator.contacts.select(props, { multiple: false }); } catch (e) { $('cstatus').textContent = 'הבחירה בוטלה'; return; }
-  if (!sel || !sel.length) return;
-  const c = sel[0];
-  $('cn').value = (c.name || [])[0] || '';
-  $('cp').innerHTML = (c.tel || []).map(t => `<option>${esc(t)}</option>`).join('') || '<option value="">אין מספר</option>';
-  const a = (c.address || [])[0];
-  $('ca').value = a ? [(a.addressLine || []).join(' '), a.city].filter(Boolean).join(', ') : '';
-  $('ct').value = ''; $('cform').style.display = 'flex'; $('cstatus').textContent = '';
+  try { sel = await navigator.contacts.select(props, { multiple: false }); }
+  catch (e) { $('cstatus').textContent = 'הבחירה לא הושלמה: ' + e.message; return; }
+  if (!sel || !sel.length) { $('cstatus').textContent = 'לא נבחר איש קשר'; return; }
+  try {
+    const c = sel[0];
+    const tels = (c.tel || []).filter(Boolean);
+    const a = (c.address || [])[0];
+    $('cn').value = (c.name || [])[0] || '';
+    $('ca').value = a ? [(a.addressLine || []).join(' '), a.city].filter(Boolean).join(', ') : '';
+    $('ct').value = '';
+    $('cp').innerHTML = tels.map(t => `<option>${esc(t)}</option>`).join('') || '<option value="">אין מספר</option>';
+    // מספר אחד: שומרים מיד. כמה מספרים: מציגים את הטופס לבחירת מספר
+    if (tels.length === 1 && $('cn').value) { saveContact(); return; }
+    $('cform').style.display = 'flex';
+    $('cstatus').textContent = tels.length ? 'בחר מספר ולחץ "שמור לקוח"' : 'לאיש הקשר אין מספר טלפון';
+    $('cform').scrollIntoView({ behavior: 'smooth' });
+  } catch (e) { $('cstatus').textContent = 'שגיאה בקריאת איש הקשר: ' + e.message; }
 };
-$('csave').onclick = async () => {
+$('csave').onclick = () => saveContact();
+async function saveContact() {
   if (!$('cp').value) { $('cstatus').textContent = 'לאיש הקשר אין מספר טלפון'; return; }
   $('csave').disabled = true; $('cstatus').textContent = 'שומר...';
   try {
@@ -240,7 +251,7 @@ $('csave').onclick = async () => {
   } catch (e) {
     $('cstatus').textContent = e.message === 'auth' ? AUTH_MSG : 'שגיאה: ' + e.message;
   } finally { $('csave').disabled = false; }
-};
+}
 function goBack() { window.close(); setTimeout(() => { location.href = APP_URL; }, 300); }
 $('cback').onclick = goBack;
 

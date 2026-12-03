@@ -281,7 +281,7 @@ function parseVcf(txt) {
     if (prop === 'FN') { out.name = val.trim(); hasFn = true; }
     else if (prop === 'N' && !hasFn && !out.name) { const p = val.split(';'); out.name = [p[1], p[0]].filter(Boolean).join(' ').trim(); }
     else if (prop === 'TEL') out.tels.push(val.trim());
-    else if (prop === 'ADR' && !out.address) { const p = val.split(';'); out.address = [p[2], p[3]].map(x => (x || '').trim()).filter(Boolean).join(', '); }
+    else if (prop === 'ADR' && !out.address) { const p = val.split(';'); out.address = [p[2], p[3], p[1], p[4]].map(x => (x || '').trim()).filter(Boolean).join(', ').replace(/,\s*(ישראל|Israel)$/i, ''); }
   });
   return out;
 }

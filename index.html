@@ -38,6 +38,7 @@
     <div class="card"><h2>ההזמנה</h2><div id="order" class="muted">עוד לא נאמר כלום</div>
       <div id="doubts" class="note" style="display:none"></div></div>
     <div class="card"><h2>מה ששמעתי</h2><div id="heard" class="muted"></div></div>
+    <div style="display:flex; gap:10px"><button id="saveNow">💾 שמור הזמנה</button><button id="saveDraft">📝 שמור כטיוטה</button></div>
     <a class="btn" id="back">חזרה למערכת</a>
   </div>
 
@@ -65,7 +66,7 @@ const $ = id => document.getElementById(id);
 const newUid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const status = t => $('status').textContent = t;
-let on = false, busy = false, vState = {}, uid = newUid();
+let on = false, busy = false, vState = {}, uid = newUid(), lastR = null;
 let stream = null, ctx = null, src = null, proc = null, chunks = [], rate = 16000, wake = null;
 $('back').href = APP_URL;
 
@@ -103,7 +104,7 @@ async function start() {
   } catch (e) { status('אין גישה למיקרופון: ' + e.message); return; }
   ctx = new (window.AudioContext || window.webkitAudioContext)(); rate = ctx.sampleRate;
   try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
-  on = true; vState = {}; uid = newUid();
+  on = true; vState = {}; uid = newUid(); lastR = null;
   $('order').textContent = 'עוד לא נאמר כלום'; $('heard').textContent = ''; $('doubts').style.display = 'none';
   $('talk').textContent = '⏹ סיים שיחה'; $('talk').className = '';
   say('מה ההזמנה?', listen);
@@ -179,6 +180,7 @@ async function process(b64, mime) {
 }
 // מציג את ההזמנה כפי שהובנה. שורות לא ודאיות בצהוב
 function show(r) {
+  lastR = r;
   const c = r.customer || {};
   let sum = 0, soaps = 0;
   const lines = (r.lines || []).map(l => {
@@ -194,6 +196,33 @@ function show(r) {
   $('doubts').textContent = d.length ? 'לבדוק: ' + d.join(' · ') : '';
   if (r.transcript) $('heard').textContent += ($('heard').textContent ? '\n' : '') + r.transcript;
 }
+// כפתור "שמור הזמנה": שומר את מה שהובן עד עכשיו, בלי לחכות למילה "שמור"
+$('saveNow').onclick = async () => {
+  const r = lastR;
+  if (!r || !(r.lines || []).length) { status('עוד אין מוצרים בהזמנה'); return; }
+  if (!r.customer || !r.customer.name) { status('חסר לקוח. אמור את שם הלקוח'); return; }
+  if (r.isNew && !r.customer.phone) { status('חסר טלפון ללקוח החדש'); return; }
+  if (on) end('', true);
+  status('שומר...');
+  try {
+    const s = await api({ action: 'save', order: {
+      customer: r.customer, isNewCustomer: r.isNew, lines: r.lines, date: r.date, note: r.note, uid } });
+    status('✓ הזמנה #' + s.id + ' נשמרה · ₪' + s.total);
+    lastR = null; uid = newUid();
+  } catch (e) { status(e.message === 'auth' ? AUTH_MSG : 'שגיאה: ' + e.message); }
+};
+// כפתור "שמור כטיוטה": מה שנאמר עובר לרשימת הטיוטות במסך ההזמנה, לבדיקה אחר כך
+$('saveDraft').onclick = async () => {
+  const text = $('heard').textContent.trim();
+  if (!text) { status('עוד לא נאמר כלום'); return; }
+  if (on) end('', true);
+  status('שומר טיוטה...');
+  try {
+    await api({ action: 'draft', text });
+    status('✓ נשמר כטיוטה. פותחים אותה במסך "הזמנה חדשה"');
+  } catch (e) { status(e.message === 'auth' ? AUTH_MSG : 'שגיאה: ' + e.message); }
+};
+
 // הקלטה ל-WAV מונו 16kHz
 function wavB64(parts, sr) {
   const len = parts.reduce((a, c) => a + c.length, 0);

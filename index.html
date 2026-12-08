@@ -39,6 +39,7 @@
       <div id="doubts" class="note" style="display:none"></div></div>
     <div class="card"><h2>מה ששמעתי</h2><div id="heard" class="muted"></div></div>
     <div style="display:flex; gap:10px"><button id="saveNow">💾 שמור הזמנה</button><button id="saveDraft">📝 שמור כטיוטה</button></div>
+    <button id="newOrder">🗑 התחל הזמנה חדשה</button>
     <a class="btn" id="back">חזרה למערכת</a>
   </div>
 
@@ -95,6 +96,39 @@ async function api(body) {
 }
 const AUTH_MSG = 'הכניסה פגה או שאין הרשאה. פתח שוב מהכפתור באפליקציה';
 
+// ניסיון חוזר כשהקליטה נקטעת (עד 3 פעמים). אותו uid, כך ששמירה לא תיכפל
+async function apiRetry(body) {
+  for (let i = 1; ; i++) {
+    try { return await api(body); }
+    catch (e) {
+      if (i >= 3 || e.message === 'auth') throw e;
+      status('📶 אין קליטה, מנסה שוב...');
+      await new Promise(r => setTimeout(r, 2000 * i));
+    }
+  }
+}
+// ההזמנה נשמרת בטלפון אחרי כל משפט, ושורדת ניתוק, כיבוי מסך או פתיחה מחדש (עד 12 שעות)
+const KEEP = 'voice_order';
+function keep() {
+  try { localStorage.setItem(KEEP, JSON.stringify({ vState, lastR, uid, heard: $('heard').textContent, at: Date.now() })); } catch (e) {}
+}
+function resetOrder() {
+  vState = {}; lastR = null; uid = newUid();
+  try { localStorage.removeItem(KEEP); } catch (e) {}
+  $('order').textContent = 'עוד לא נאמר כלום'; $('heard').textContent = ''; $('doubts').style.display = 'none';
+}
+function restore() {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEEP) || 'null');
+    if (!s || !s.lastR || Date.now() - s.at > 12 * 3600 * 1000) return;
+    vState = s.vState || {}; uid = s.uid || uid;
+    show(Object.assign({}, s.lastR, { transcript: '' }));
+    $('heard').textContent = s.heard || '';
+    status('ההזמנה הקודמת שוחזרה. "התחל שיחה" ממשיך אותה');
+  } catch (e) {}
+}
+$('newOrder').onclick = () => { if (on) end('', true); resetOrder(); status('מוכן להזמנה חדשה'); };
+
 // ===== שיחה קולית =====
 $('talk').onclick = () => on ? end('השיחה הופסקה', true) : start();
 
@@ -104,10 +138,9 @@ async function start() {
   } catch (e) { status('אין גישה למיקרופון: ' + e.message); return; }
   ctx = new (window.AudioContext || window.webkitAudioContext)(); rate = ctx.sampleRate;
   try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
-  on = true; vState = {}; uid = newUid(); lastR = null;
-  $('order').textContent = 'עוד לא נאמר כלום'; $('heard').textContent = ''; $('doubts').style.display = 'none';
+  on = true;
   $('talk').textContent = '⏹ סיים שיחה'; $('talk').className = '';
-  say('מה ההזמנה?', listen);
+  say(lastR ? 'ממשיכים. מה עוד?' : 'מה ההזמנה?', listen);
 }
 function end(msg, hush) {
   on = false; if (hush) speechSynthesis.cancel(); stopRec();
@@ -160,22 +193,22 @@ async function process(b64, mime) {
   if (busy) return;
   busy = true; status('⏳ מעבד...');
   try {
-    const r = await api({ action: 'turn', audio: b64, mime, state: vState });
+    const r = await apiRetry({ action: 'turn', audio: b64, mime, state: vState });
     vState = r.raw || vState;
-    show(r);
-    if (r.action === 'cancel') { say(r.reply || 'ההזמנה בוטלה'); end('בוטל'); }
+    show(r); keep();
+    if (r.action === 'cancel') { resetOrder(); say(r.reply || 'ההזמנה בוטלה'); end('בוטל'); }
     else if (r.action === 'save') {
       if (r.isNew && !(r.customer && r.customer.phone)) { say('חסר טלפון ללקוח החדש. מה המספר?', listen); return; }
       status('שומר...');
-      const s = await api({ action: 'save', order: {
+      const s = await apiRetry({ action: 'save', order: {
         customer: r.customer, isNewCustomer: r.isNew, lines: r.lines, date: r.date, note: r.note, uid } });
-      say('ההזמנה נשמרה. מספר ' + s.id);
+      say('ההזמנה נשמרה. מספר ' + s.id); resetOrder();
       end('✓ הזמנה #' + s.id + ' נשמרה · ₪' + s.total);
     }
     else say(r.reply || 'משהו נוסף?', listen);
   } catch (e) {
     if (e.message === 'auth') { end(AUTH_MSG, true); }
-    else say('הייתה תקלה. נסה לומר שוב', listen);
+    else say('אין קליטה כרגע. ההזמנה שמורה, נסה לומר שוב', listen);
   } finally { busy = false; }
 }
 // מציג את ההזמנה כפי שהובנה. שורות לא ודאיות בצהוב
@@ -205,10 +238,10 @@ $('saveNow').onclick = async () => {
   if (on) end('', true);
   status('שומר...');
   try {
-    const s = await api({ action: 'save', order: {
+    const s = await apiRetry({ action: 'save', order: {
       customer: r.customer, isNewCustomer: r.isNew, lines: r.lines, date: r.date, note: r.note, uid } });
     status('✓ הזמנה #' + s.id + ' נשמרה · ₪' + s.total);
-    lastR = null; uid = newUid();
+    resetOrder();
   } catch (e) { status(e.message === 'auth' ? AUTH_MSG : 'שגיאה: ' + e.message); }
 };
 // כפתור "שמור כטיוטה": מה שנאמר עובר לרשימת הטיוטות במסך ההזמנה, לבדיקה אחר כך
@@ -218,7 +251,7 @@ $('saveDraft').onclick = async () => {
   if (on) end('', true);
   status('שומר טיוטה...');
   try {
-    await api({ action: 'draft', text });
+    await apiRetry({ action: 'draft', text }); resetOrder();
     status('✓ נשמר כטיוטה. פותחים אותה במסך "הזמנה חדשה"');
   } catch (e) { status(e.message === 'auth' ? AUTH_MSG : 'שגיאה: ' + e.message); }
 };
@@ -354,6 +387,7 @@ $('cback').onclick = goBack;
     $('gate').style.display = 'none';
     $(MODE === 'contact' || MODE === 'share' ? 'contact' : 'app').style.display = 'flex';
     if (MODE === 'share') loadShared();
+    else if (MODE !== 'contact') restore();
   } catch (e) {
     $('gateMsg').textContent = e.message === 'auth' ? AUTH_MSG : 'שגיאה: ' + e.message;
   }
